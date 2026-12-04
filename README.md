@@ -18,4 +18,6 @@ The envelope suite matched 186 Rust cases, including 30 structurally accepted en
 
 `confidential_verify::verify` authenticates the complete key and envelope, compares the public column byte for byte with the caller's expected statement, and verifies the original Vesta degree-13 proof using the pinned public parameters. The caller supplies the selected relation and original key and proof backend labels independently. Decisions distinguish verified proofs, envelope or registry errors, statement mismatches, invalid parameters and proof rejection. These three retained relations admit proof evidence. Monetary settlement requires its own authorized ledger instruction and policy.
 
+`confidential_statement` constructs the ledger-order public column for retained transfer, full-unshield and change-unshield proofs. It derives asset and genesis-bound network tags, encodes absent input/output slots and preserves the complete 128-bit amount. The source comparison includes the original three stock columns and 150 additional Rust cases. [Statement interface and conformance](conformance/statement/README.md)
+
 Licensed under Apache-2.0.

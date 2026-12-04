@@ -1,0 +1,31 @@
+use confidential_envelope::Relation;
+use payload::Span;
+
+/// Public monetary fields obtained independently of the proof. Absent second
+/// slots are represented by zero, as in the stock fixed-size circuits.
+#[derive(Copy)]
+pub struct Notes {
+    pub input0: [u8; 32],
+    pub input1: [u8; 32],
+    pub nullifier0: [u8; 32],
+    pub nullifier1: [u8; 32],
+    pub output0: [u8; 32],
+    pub output1: [u8; 32],
+    pub root: [u8; 32],
+    pub public_amount_le: [u8; 16],
+}
+/// Hash the exact UTF-8 asset identifier under the V3 asset domain. The
+/// bounded reader accepts at most 1,024 bytes and 1,024 rejection samples.
+pub fn asset_tag(asset: &[u8], id: Span) -> Option<[u8; 32]>;
+/// Derive the distinct V3 field tag from the exact genesis NetworkId bytes.
+pub fn network_tag(network: &[u8; 32]) -> Option<[u8; 32]>;
+/// Construct an independent raw 8- or 9-row public column for a retained
+/// relation. This returns the number of bytes written after all input checks.
+pub fn column(
+    relation: Relation,
+    notes: &Notes,
+    asset: &[u8],
+    id: Span,
+    network: &[u8; 32],
+    out: &mut [u8],
+) -> Option<usize>;

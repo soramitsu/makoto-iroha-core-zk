@@ -1,0 +1,129 @@
+use confidential_envelope::Relation;
+use payload::Span;
+fn read_data(out: &mut [u8], n: usize) -> bool
+    uses io
+{
+    if n > out.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < n
+        decreases n - i
+    {
+        out[i] = match read_byte() {
+            Some(v) => v,
+            None => {
+                return false;
+            }
+        };
+        i += 1;
+    }
+    true
+}
+fn row(kind: u8) -> bool
+    uses io
+{
+    let lo = match read_byte() {
+        Some(v) => v as usize,
+        None => {
+            return false;
+        }
+    };
+    let hi = match read_byte() {
+        Some(v) => v as usize,
+        None => {
+            return false;
+        }
+    };
+    let n = lo + 256 * hi;
+    let mut asset = [0u8; 1026];
+    let mut net = [0u8; 32];
+    let a = read_data(&mut asset, n);
+    let b = read_data(&mut net, 32);
+    if !a || !b {
+        return false;
+    }
+    let empty = [0u8; 32];
+    let mut notes = confidential_statement::Notes {
+        input0: empty,
+        input1: empty,
+        nullifier0: empty,
+        nullifier1: empty,
+        output0: empty,
+        output1: empty,
+        root: empty,
+        public_amount_le: [0u8; 16],
+    };
+    let c = read_data(&mut notes.input0, 32);
+    let d = read_data(&mut notes.input1, 32);
+    let e = read_data(&mut notes.nullifier0, 32);
+    let f = read_data(&mut notes.nullifier1, 32);
+    let g = read_data(&mut notes.output0, 32);
+    let h = read_data(&mut notes.output1, 32);
+    let j = read_data(&mut notes.root, 32);
+    let k = read_data(&mut notes.public_amount_le, 16);
+    if !c || !d || !e || !f || !g || !h || !j || !k {
+        return false;
+    }
+    let wanted = match read_byte() {
+        Some(v) => v,
+        None => {
+            return false;
+        }
+    };
+    let mut expected = [0xa5u8; 288];
+    let size = if wanted == 0 { 0usize } else { wanted as usize * 32 };
+    let ok = read_data(&mut expected, size);
+    if !ok {
+        return false;
+    }
+    let relation = if kind == 0 {
+        Relation::Transfer
+    } else if kind == 1 {
+        Relation::Full
+    } else {
+        Relation::Change
+    };
+    let mut out = [0xa5u8; 288];
+    let use_size = confidential_statement::column(
+        relation,
+        &notes,
+        &asset,
+        Span { start: 0, end: n },
+        &net,
+        &mut out,
+    );
+    use_size == (if size == 0 { None } else { Some(size) }) && out == expected
+}
+fn main() -> u8
+    uses io
+{
+    let mut n = 0usize;
+    while n < 10000
+        decreases 10000usize - n
+    {
+        let op = match read_byte() {
+            Some(v) => v,
+            None => {
+                return 1;
+            }
+        };
+        if op == 255 {
+            if n == 0 {
+                return 1;
+            }
+            return 0;
+        }
+        if op > 2 {
+            return 1;
+        }
+        let ok = row(op);
+        if !ok {
+            print_uint(n as u64);
+            println();
+            return 1;
+        }
+        n += 1;
+    }
+    1
+}
