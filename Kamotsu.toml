@@ -1,0 +1,13 @@
+[package]
+name = "iroha_core_zk"
+version = "0.1.0"
+edition = "2027"
+
+[toolchain]
+makoto = "0.1.0"
+
+[library]
+modules = ["confidential_tree"]
+
+[dependencies]
+iroha_pasta = { path = "../iroha_pasta" }

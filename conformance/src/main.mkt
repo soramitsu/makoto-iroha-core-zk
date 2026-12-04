@@ -1,0 +1,172 @@
+fn read_data(out: &mut [u8], n: usize) -> bool
+    uses io
+{
+    if n > out.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < n
+        decreases n - i
+    {
+        out[i] = match read_byte() {
+            Some(v) => v,
+            None => {
+                return false;
+            }
+        };
+        i += 1;
+    }
+    true
+}
+fn read_u32() -> Option<u32>
+    uses io
+{
+    let mut b = [0u8; 4];
+    let ok = read_data(&mut b, 4);
+    if !ok {
+        return None;
+    }
+    Some((b[0] as u32) | ((b[1] as u32) <<% 8) | ((b[2] as u32) <<% 16) | ((b[3] as u32) <<% 24))
+}
+fn main() -> u8
+    uses io
+{
+    let mut tree = confidential_tree::empty();
+    let mut tally: usize = 0;
+    let mut count: usize = 0;
+    let mut next = read_byte();
+    while next != None && tally < 65536
+        decreases 65536 - tally
+    {
+        let op = match next {
+            Some(x) => x,
+            None => {
+                return 1;
+            }
+        };
+        let mut root = [0u8; 32];
+        let mut value = [0u8; 32];
+        let mut nodes = [0u8; 512];
+        if op == 0 {
+            let data = read_data(&mut root, 32);
+            if !data || confidential_tree::root(&tree) != root {
+                return 1;
+            }
+        } else if op == 1 {
+            let data = read_data(&mut value, 32);
+            let expected = read_byte();
+            let root_ok = read_data(&mut root, 32);
+            let slots_ok = read_data(&mut nodes, 512);
+            if !data || !root_ok || !slots_ok || expected == None {
+                return 1;
+            }
+            let accept = confidential_tree::append(&mut tree, &value);
+            if expected != (if accept { Some(1u8) } else { Some(0u8) })
+                || confidential_tree::root(&tree) != root {
+                return 1;
+            }
+            if accept {
+                count += 1;
+            }
+            if confidential_tree::count(&tree) != count {
+                return 1;
+            }
+            let mut j: usize = 0;
+            while j < 16
+                decreases 16 - j
+            {
+                let item = confidential_tree::slot(&tree, j);
+                if (item != None) != (((count >> (j as u32)) & 1) != 0) {
+                    return 1;
+                }
+                let word = match item {
+                    Some(v) => v,
+                    None => [0u8; 32],
+                };
+                let mut k: usize = 0;
+                while k < 32
+                    decreases 32 - k
+                {
+                    if word[k] != nodes[j * 32 + k] {
+                        return 1;
+                    }
+                    k += 1;
+                }
+                j += 1;
+            }
+        } else if op == 2 {
+            let n = match read_u32() {
+                Some(v) => v,
+                None => {
+                    return 1;
+                }
+            };
+            let mask = match read_u32() {
+                Some(v) => v,
+                None => {
+                    return 1;
+                }
+            };
+            let slots_ok = read_data(&mut nodes, 512);
+            let root_ok = read_data(&mut root, 32);
+            let expected = read_byte();
+            let recovered = confidential_tree::restore(n as usize, mask, &nodes, &root);
+            if !slots_ok
+                || !root_ok
+                || expected != (if recovered != None { Some(1u8) } else { Some(0u8) }) {
+                return 1;
+            }
+            match recovered {
+                Some(t) => {
+                    let mut restored = t;
+                    let mut following = [0u8; 32];
+                    following[0] = 13;
+                    let ok = confidential_tree::append(&mut restored, &following);
+                    if n == 65536 && (ok || confidential_tree::root(&restored) != root) {
+                        return 1;
+                    }
+                    if (n as usize) == count {
+                        let mut known = tree;
+                        let original = confidential_tree::append(&mut known, &following);
+                        if original != ok
+                            || confidential_tree::root(&known)
+                                != confidential_tree::root(&restored) {
+                            return 1;
+                        }
+                    }
+
+                    if confidential_tree::root(&t) != root
+                        || confidential_tree::count(&t) != n as usize {
+                        return 1;
+                    }
+                },
+                None => {}
+            }
+        } else if op == 3 {
+            let index = match read_u32() {
+                Some(v) => v,
+                None => {
+                    return 1;
+                }
+            };
+            let a = read_data(&mut value, 32);
+            let b = read_data(&mut nodes, 512);
+            let c = read_data(&mut root, 32);
+            let expected = read_byte();
+            let valid = confidential_tree::authenticates(&value, index as usize, &nodes, &root);
+            if !a || !b || !c || expected != (if valid { Some(1u8) } else { Some(0u8) }) {
+                return 1;
+            }
+        } else {
+            return 1;
+        }
+        tally += 1;
+        next = read_byte();
+    }
+    if tally == 0 || next != None {
+        return 1;
+    }
+    print_uint(tally as u64);
+    println();
+    0
+}

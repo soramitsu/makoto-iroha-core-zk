@@ -1,0 +1,32 @@
+use pasta_field::Fp;
+
+/// Compact append state for a fixed depth-16 tree. Occupied slots are selected by count bits.
+#[derive(Copy)]
+pub struct Tree {
+    count: usize,
+    slots: [u8; 512],
+    empties: [u8; 512],
+    current: [u8; 32],
+}
+
+/// Initialize the empty tree and its exact domain-separated empty subtree roots.
+pub fn empty() -> Tree;
+/// Number of commitments already appended.
+pub fn count(t: &Tree) -> usize;
+/// Root of the current ordered commitment prefix.
+pub fn root(t: &Tree) -> [u8; 32];
+/// Recover a detached frontier from the externally supplied count, optional-slot mask and persisted root.
+/// At capacity the frontier is empty and independent original data must authenticate the supplied root.
+pub fn restore(count: usize, occupied: u32, slots: &[u8; 512], current: &[u8; 32]) -> Option<Tree>;
+/// Return a populated 32-byte checkpoint slot, or None when absent or outside the tree.
+pub fn slot(t: &Tree, level: usize) -> Option<[u8; 32]>;
+/// Append one canonical nonzero commitment. Refusals preserve the complete pre-call state.
+pub fn append(t: &mut Tree, commitment: &[u8; 32]) -> bool
+    ensures !result ==> t == old(t);
+/// Authenticate an existing commitment from its fixed-depth sibling path and leaf index.
+pub fn authenticates(
+    commitment: &[u8; 32],
+    index: usize,
+    siblings: &[u8; 512],
+    expected: &[u8; 32],
+) -> bool;

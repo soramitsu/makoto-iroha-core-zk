@@ -1,0 +1,188 @@
+fn put(data: &mut [u8; 512], level: usize, value: &[u8; 32]) {
+    let mut i: usize = 0;
+    while i < 32
+        decreases 32 - i
+    {
+        data[level * 32 + i] = value[i];
+        i += 1;
+    }
+}
+fn get(data: &[u8; 512], level: usize) -> [u8; 32] {
+    let mut word = [0u8; 32];
+    let mut i: usize = 0;
+    while i < 32
+        decreases 32 - i
+    {
+        word[i] = data[level * 32 + i];
+        i += 1;
+    }
+    word
+}
+fn leaf(value: Fp) -> Fp {
+    let mut sponge = pasta_poseidon::fp_new();
+    pasta_poseidon::fp_absorb(&mut sponge, pasta_field::fp_from_u64(3688560663315900003u64));
+    pasta_poseidon::fp_absorb(&mut sponge, pasta_field::fp_one());
+    pasta_poseidon::fp_absorb(&mut sponge, value);
+    pasta_poseidon::fp_squeeze(&mut sponge)
+}
+fn parent(left: Fp, right: Fp) -> Fp {
+    let mut sponge = pasta_poseidon::fp_new();
+    pasta_poseidon::fp_absorb(&mut sponge, pasta_field::fp_from_u64(3688559576857077347u64));
+    pasta_poseidon::fp_absorb(&mut sponge, pasta_field::fp_from_u64(2));
+    pasta_poseidon::fp_absorb(&mut sponge, left);
+    pasta_poseidon::fp_absorb(&mut sponge, right);
+    pasta_poseidon::fp_squeeze(&mut sponge)
+}
+pub fn empty() -> Tree {
+    let mut tree = Tree { count: 0, slots: [0u8; 512], empties: [0u8; 512], current: [0u8; 32] };
+    let mut node = leaf(pasta_field::fp_zero());
+    let mut level: usize = 0;
+    while level < 16
+        decreases 16 - level
+    {
+        let repr = pasta_field::fp_to_repr(node);
+        put(&mut tree.empties, level, &repr);
+        node = parent(node, node);
+        level += 1;
+    }
+    tree.current = pasta_field::fp_to_repr(node);
+    tree
+}
+pub fn count(t: &Tree) -> usize {
+    t.count
+}
+pub fn root(t: &Tree) -> [u8; 32] {
+    t.current
+}
+pub fn slot(t: &Tree, level: usize) -> Option<[u8; 32]> {
+    if level >= 16 || (t.count >> (level as u32)) & 1 == 0 {
+        return None;
+    }
+    Some(get(&t.slots, level))
+}
+pub fn restore(count: usize, occupied: u32, slots: &[u8; 512], current: &[u8; 32]) -> Option<Tree> {
+    if count > 65536 || occupied != (count as u32 & 65535) {
+        return None;
+    }
+    let canon = pasta_field::fp_from_repr(&current);
+    if canon == None {
+        return None;
+    }
+    let mut t = empty();
+    t.count = count;
+    t.current = current;
+    let zero = get(&t.empties, 0);
+    let mut node = pasta_field::fp_from_raw_reduced(&zero);
+    let mut level: usize = 0;
+    while level < 16
+        decreases 16 - level
+    {
+        if (occupied >> (level as u32)) & 1 != 0 {
+            let bytes = get(&slots, level);
+            let left = match pasta_field::fp_from_repr(&bytes) {
+                Some(v) => v,
+                None => {
+                    return None;
+                }
+            };
+            put(&mut t.slots, level, &bytes);
+            node = parent(left, node);
+        } else if count < 65536 {
+            let bytes = get(&t.empties, level);
+            node = parent(node, pasta_field::fp_from_raw_reduced(&bytes));
+        }
+        level += 1;
+    }
+    if count < 65536 && pasta_field::fp_to_repr(node) != current {
+        return None;
+    }
+    Some(t)
+}
+pub fn append(t: &mut Tree, commitment: &[u8; 32]) -> bool {
+    if t.count >= 65536 {
+        return false;
+    }
+    let value = match pasta_field::fp_from_repr(&commitment) {
+        Some(v) => v,
+        None => {
+            return false;
+        }
+    };
+    if pasta_field::fp_is_zero(value) {
+        return false;
+    }
+    let mut carry = true;
+    let mut node = leaf(value);
+    let mut level: usize = 0;
+    while level < 16
+        decreases 16 - level
+    {
+        if (t.count >> (level as u32)) & 1 != 0 {
+            let bytes = get(&t.slots, level);
+            node = parent(pasta_field::fp_from_raw_reduced(&bytes), node);
+            if carry {
+                let absent = [0u8; 32];
+                put(&mut t.slots, level, &absent);
+            }
+        } else {
+            if carry {
+                let bytes = pasta_field::fp_to_repr(node);
+                put(&mut t.slots, level, &bytes);
+                carry = false;
+            }
+            let bytes = get(&t.empties, level);
+            node = parent(node, pasta_field::fp_from_raw_reduced(&bytes));
+        }
+        level += 1;
+    }
+    t.current = pasta_field::fp_to_repr(node);
+    t.count += 1;
+    true
+}
+pub fn authenticates(
+    commitment: &[u8; 32],
+    index: usize,
+    siblings: &[u8; 512],
+    expected: &[u8; 32],
+) -> bool {
+    if index >= 65536 {
+        return false;
+    }
+    let value = match pasta_field::fp_from_repr(&commitment) {
+        Some(v) => v,
+        None => {
+            return false;
+        }
+    };
+    if pasta_field::fp_is_zero(value) {
+        return false;
+    }
+    let mut node = leaf(value);
+    let mut level: usize = 0;
+    while level < 16
+        decreases 16 - level
+    {
+        let repr = get(&siblings, level);
+        let other = match pasta_field::fp_from_repr(&repr) {
+            Some(v) => v,
+            None => {
+                return false;
+            }
+        };
+        node = if (index >> (level as u32)) & 1 == 0 {
+            parent(node, other)
+        } else {
+            parent(other, node)
+        };
+        level += 1;
+    }
+    pasta_field::fp_to_repr(node) == expected
+}
+#[test]
+fn invalid_commitments_and_paths_refuse_before_hashing() {
+    let zero = [0u8; 32];
+    let path = [0u8; 512];
+    let valid = authenticates(&zero, 0, &path, &zero);
+    let wrong = restore(65537, 1, &path, &zero);
+    assert !valid && wrong == None;
+}
