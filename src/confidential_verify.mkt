@@ -1,0 +1,56 @@
+use pipa_confidential::Verdict;
+
+pub fn verify(
+    data: &[u8], used: usize, envelope_limit: usize, carrier_limit: usize,
+    proof_backend: &[u8], proof_backend_size: usize,
+    key_backend: &[u8], key_backend_size: usize, key: &[u8], key_size: usize,
+    required: Relation, statement: &[u8], statement_size: usize, parameters: &[u8],
+) -> Decision {
+    let bound = match confidential_envelope::admit(
+        &data, used, envelope_limit, carrier_limit, &proof_backend, proof_backend_size,
+        &key_backend, key_backend_size, &key, key_size, required,
+    ) {
+        Some(x) => x,
+        None => { return Decision::Envelope; }
+    };
+    let projected = bound.projection;
+    let size = projected.rows * 32;
+    if statement_size > statement.len() || statement_size != size {
+        return Decision::Statement;
+    }
+    let mut i: usize = 0;
+    while i < size
+        decreases size - i
+    {
+        if statement[i] != projected.column[i] { return Decision::Statement; }
+        i += 1;
+    }
+    let code = match required {
+        Relation::Transfer => 0u8,
+        Relation::Full => 1u8,
+        Relation::Change => 2u8,
+    };
+    let outcome = pipa_confidential::verify(
+        code, &key, bound.descriptor, bound.vk, &statement, payload::Span { start: 0, end: size },
+        &data, projected.body, &parameters,
+    );
+    match outcome {
+        Verdict::Verified => Decision::Verified,
+        Verdict::Parameters => Decision::Parameters,
+        Verdict::Descriptor => Decision::Envelope,
+        Verdict::Key => Decision::Envelope,
+        Verdict::UnsupportedRelation => Decision::Envelope,
+        Verdict::Instances => Decision::Statement,
+        Verdict::MalformedProof => Decision::Proof,
+        Verdict::InvalidProof => Decision::Proof,
+    }
+}
+
+#[test]
+fn absent_key_and_envelope_refuse() {
+    let empty = [0u8; 1];
+    let backend = b"pipa-r/pasta";
+    let checked = verify(&empty, 0, 0, 0, &backend, 12, &backend, 12, &empty, 0,
+        Relation::Transfer, &empty, 0, &empty);
+    assert checked == Decision::Envelope;
+}

@@ -16,4 +16,6 @@ python3 conformance/envelope/compare.py --kamotsu "$KAMOTSU" --iroha-core-zk-rli
 
 The envelope suite matched 186 Rust cases, including 30 structurally accepted envelopes and nine registered-key admissions. It uses the included public Rust proofs and verification keys for all three relations. It compares valid and altered metadata, field encodings, key substitutions, size limits and the exact original proof and key spans. Three altered proof bodies retain valid envelope structure and Rust rejects each cryptographically. Use the admitted bytes with the PLONK constraint and IPA opening verifier to decide proof validity. Optional `--stock-dir` accepts another set of `{transfer,full,change}.{carrier,envelope,proof,inputs}` exports.
 
+`confidential_verify::verify` authenticates the complete key and envelope, compares the public column byte for byte with the caller's expected statement, and verifies the original Vesta degree-13 proof using the pinned public parameters. The caller supplies the selected relation and original key and proof backend labels independently. Decisions distinguish verified proofs, envelope or registry errors, statement mismatches, invalid parameters and proof rejection. These three retained relations admit proof evidence. Monetary settlement requires its own authorized ledger instruction and policy.
+
 Licensed under Apache-2.0.
