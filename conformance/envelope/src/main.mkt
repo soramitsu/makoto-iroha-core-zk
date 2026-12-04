@@ -1,0 +1,215 @@
+use confidential_envelope::Relation;
+fn read_data(out: &mut [u8], n: usize) -> bool
+    uses io
+{
+    if n > out.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < n
+        decreases n - i
+    {
+        out[i] = match read_byte() {
+            Some(v) => v,
+            None => {
+                return false;
+            }
+        };
+        i += 1;
+    }
+    true
+}
+fn read_u32() -> Option<u32>
+    uses io
+{
+    let mut b = [0u8; 4];
+    let ok = read_data(&mut b, 4);
+    if !ok {
+        return None;
+    }
+    Some((b[0] as u32) | ((b[1] as u32) <<% 8) | ((b[2] as u32) <<% 16) | ((b[3] as u32) <<% 24))
+}
+
+fn suite(wire: &mut [u8], vk: &mut [u8]) -> u8
+    uses io
+{
+    let mut next = read_byte();
+    let mut tally: usize = 0;
+    let mut accepted: usize = 0;
+    let mut admitted: usize = 0;
+    while tally < 2048 && next != None
+        decreases 2048 - tally
+    {
+        let code = match next {
+            Some(v) => v,
+            None => {
+                return 1;
+            }
+        };
+        if code > 2 {
+            return 1;
+        }
+        let relation = if code == 0 {
+            Relation::Transfer
+        } else if code == 1 {
+            Relation::Full
+        } else {
+            Relation::Change
+        };
+        let label_size = match read_byte() {
+            Some(x) => x as usize,
+            None => {
+                return 1;
+            }
+        };
+        let key_size = match read_u32() {
+            Some(v) => v as usize,
+            None => {
+                return 1;
+            }
+        };
+        let mut label = [0u8; 64];
+        let mut pin = [0u8; 32];
+        let label_ok = read_data(&mut label, label_size);
+        let key_ok = read_data(&mut vk, key_size);
+        let pin_ok = read_data(&mut pin, 32);
+        if !label_ok || !key_ok || !pin_ok {
+            return 1;
+        }
+        let outer_limit = match read_u32() {
+            Some(x) => x as usize,
+            None => {
+                return 1;
+            }
+        };
+        let inner_limit = match read_u32() {
+            Some(x) => x as usize,
+            None => {
+                return 1;
+            }
+        };
+        let size = match read_u32() {
+            Some(x) => x as usize,
+            None => {
+                return 1;
+            }
+        };
+        let wire_size = match read_u32() {
+            Some(x) => x as usize,
+            None => {
+                return 1;
+            }
+        };
+        let wire_ok = read_data(&mut wire, wire_size);
+        if !wire_ok {
+            return 1;
+        }
+        let should = match read_byte() {
+            Some(x) => x,
+            None => {
+                return 1;
+            }
+        };
+        let digest = confidential_envelope::key_hash_prefix(&label, label_size, &vk, key_size);
+        if digest != Some(pin) {
+            return 1;
+        }
+        let projection = confidential_envelope::open(
+            &wire,
+            wire_size,
+            outer_limit,
+            inner_limit,
+            &label,
+            label_size,
+            relation,
+            &pin,
+            size,
+        );
+        if (should == 1) != (projection != None) {
+            print_uint(tally as u64);
+            println();
+            return 1;
+        }
+        match projection {
+            Some(v) => {
+                let n = match read_byte() {
+                    Some(x) => x as usize,
+                    None => {
+                        return 1;
+                    }
+                };
+                if v.rows != n || v.relation != relation || v.body.end - v.body.start != size {
+                    return 1;
+                }
+                let mut i: usize = 0;
+                while i < n * 32
+                    decreases n * 32 - i
+                {
+                    if read_byte() != Some(v.column[i]) {
+                        return 1;
+                    }
+                    i += 1;
+                }
+                i = 0;
+                while i < size
+                    decreases size - i
+                {
+                    if read_byte() != Some(wire[v.body.start + i]) {
+                        return 1;
+                    }
+                    i += 1;
+                }
+                accepted += 1;
+            },
+            None => {}
+        }
+        let registered_size = match read_byte() { Some(x) => x as usize, None => { return 1; } };
+        let mut registered_label = [0u8; 64];
+        let ok = read_data(&mut registered_label, registered_size);
+        if !ok { return 1; }
+        let expect_bound = match read_byte() { Some(x) => x, None => { return 1; } };
+        let bound = confidential_envelope::admit(&wire, wire_size, outer_limit, inner_limit,
+            &label, label_size, &registered_label, registered_size, &vk, key_size, relation);
+        if (bound != None) != (expect_bound == 1) {
+            print_uint(tally as u64); println(); return 1;
+        }
+        match bound {
+            Some(opened) => {
+                if Some(opened.projection) != projection { return 1; }
+                let mut j: usize = 0;
+                while j < 2 decreases 2 - j {
+                    let span = if j == 0 { opened.descriptor } else { opened.vk };
+                    let count = match read_u32() { Some(x) => x as usize, None => { return 1; } };
+                    if span.end - span.start != count { return 1; }
+                    let mut offset: usize = 0;
+                    while offset < count decreases count - offset {
+                        if read_byte() != Some(vk[span.start + offset]) { return 1; }
+                        offset += 1;
+                    }
+                    j += 1;
+                }
+                admitted += 1;
+            },
+            None => {}
+        }
+        tally += 1;
+        next = read_byte();
+    }
+    if next != None || tally == 0 {
+        return 1;
+    }
+    print_uint(tally as u64);
+    println();
+    print_uint(accepted as u64);
+    println();
+    print_uint(admitted as u64);
+    println();
+    0
+}
+
+fn main() -> u8
+    uses io
+{
+    let exit_code = suite(&mut scratch_bytes(146432), &mut scratch_bytes(65536));
+    exit_code
+}

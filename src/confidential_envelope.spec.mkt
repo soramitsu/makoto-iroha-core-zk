@@ -1,0 +1,64 @@
+use payload::Span;
+
+/// Native confidential relations with distinct executable material and public schemas.
+pub enum Relation {
+    Transfer,
+    Full,
+    Change,
+}
+
+/// Structurally admitted original proof bytes and the canonical Vesta public column.
+/// A cryptographic verdict requires executing the corresponding authenticated verifier.
+#[derive(Copy)]
+pub struct Projection {
+    pub relation: Relation,
+    pub rows: usize,
+    pub column: [u8; 288],
+    pub body: Span,
+}
+
+/// Compute the Rust verifier-key hash for an exact registry label and complete canonical key carrier.
+pub fn key_hash_prefix(
+    backend: &[u8],
+    backend_size: usize,
+    key: &[u8],
+    key_size: usize,
+) -> Option<[u8; 32]>;
+
+/// Check the canonical outer and inner frames against an independently selected relation, key hash
+/// and proof length from the authenticated descriptor. The caller supplies the envelope and inner-carrier byte limits from the active ledger policy.
+pub fn open(
+    data: &[u8],
+    used: usize,
+    envelope_limit: usize,
+    carrier_limit: usize,
+    backend: &[u8],
+    backend_size: usize,
+    required: Relation,
+    vk_hash: &[u8; 32],
+    proof_size: usize,
+) -> Option<Projection>;
+
+/// Projection tied to the compiled relation. Key spans refer to the original key carrier.
+#[derive(Copy)]
+pub struct BoundProjection {
+    pub projection: Projection,
+    pub descriptor: Span,
+    pub vk: Span,
+}
+
+/// Authenticate a registry key and open the envelope for its selected confidential relation.
+/// Supply the original labels of the proof and key containers independently.
+pub fn admit(
+    data: &[u8],
+    used: usize,
+    envelope_limit: usize,
+    carrier_limit: usize,
+    proof_backend: &[u8],
+    proof_backend_size: usize,
+    key_backend: &[u8],
+    key_backend_size: usize,
+    key: &[u8],
+    key_size: usize,
+    required: Relation,
+) -> Option<BoundProjection>;

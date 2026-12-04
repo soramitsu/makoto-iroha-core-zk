@@ -7,7 +7,10 @@ edition = "2027"
 makoto = "0.1.0"
 
 [library]
-modules = ["confidential_tree"]
+modules = ["confidential_tree", "confidential_envelope"]
 
 [dependencies]
+iroha_data_model = { path = "../iroha_data_model" }
+norito = { path = "../norito" }
+sha2 = { path = "../sha2" }
 iroha_pasta = { path = "../iroha_pasta" }

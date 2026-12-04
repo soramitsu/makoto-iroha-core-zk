@@ -1,0 +1,379 @@
+use payload::Layout;
+
+fn put_size(s: &mut sha2::Sha256, size: usize) {
+    let mut bytes = [0u8; 8];
+    let mut i: usize = 0;
+    while i < 8
+        decreases 8 - i
+    {
+        bytes[7 - i] = ((size as u64 >> ((i * 8) as u32)) & 255) as u8;
+        i += 1;
+    }
+    sha2::update(&mut s, &bytes);
+}
+// The public SHA-256 module accepts an entire slice. Flush complete blocks and
+// feed exactly the final initialized bytes, preserving the caller's size boundary.
+fn hash_prefix(s: &mut sha2::Sha256, data: &[u8], used: usize) {
+    let mut at: usize = 0;
+    while used - at >= 64
+        decreases used - at
+    {
+        let mut part = [0u8; 64];
+        let mut i: usize = 0;
+        while i < 64
+            decreases 64 - i
+        {
+            part[i] = data[at + i];
+            i += 1;
+        }
+        sha2::update(&mut s, &part);
+        at += 64;
+    }
+    while at < used
+        decreases used - at
+    {
+        let one = [data[at]];
+        sha2::update(&mut s, &one);
+        at += 1;
+    }
+}
+pub fn key_hash_prefix(
+    backend: &[u8],
+    backend_size: usize,
+    key: &[u8],
+    key_size: usize,
+) -> Option<[u8; 32]> {
+    if backend_size > backend.len() || key_size > key.len() {
+        return None;
+    }
+    let mut s = sha2::new();
+    let domain = b"iroha:zk:v1:vk";
+    sha2::update(&mut s, &domain);
+    put_size(&mut s, backend_size);
+    hash_prefix(&mut s, &backend, backend_size);
+    put_size(&mut s, key_size);
+    hash_prefix(&mut s, &key, key_size);
+    Some(sha2::finalize(&s))
+}
+
+fn matches(data: &[u8], span: Span, expected: &[u8]) -> bool {
+    if span.start > span.end || span.end > data.len() || span.end - span.start != expected.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < expected.len()
+        decreases expected.len() - i
+    {
+        if data[span.start + i] != expected[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn blob(data: &[u8], range: Span) -> Option<Span> {
+    let n = match payload::read_count(&data, range.start, range.end, Layout::Compact) {
+        Some(x) => x,
+        None => {
+            return None;
+        }
+    };
+    if n.value != (range.end - n.next) as u64 {
+        return None;
+    }
+    Some(Span { start: n.next, end: range.end })
+}
+fn metadata(
+    data: &[u8],
+    name: Span,
+    schema: Span,
+    backend: &[u8],
+    backend_size: usize,
+    kind: Relation,
+) -> bool {
+    let label = match payload::read_string(&data, name.start, name.end, Layout::Compact) {
+        Some(x) => x,
+        None => {
+            return false;
+        }
+    };
+    if label.end != name.end {
+        return false;
+    }
+    let tag = Span { start: 0, end: backend_size };
+    let family = b"pipa-r/pasta";
+    let generic = matches(&backend, tag, &family);
+    let meta = match blob(&data, schema) {
+        Some(x) => x,
+        None => {
+            return false;
+        }
+    };
+    match kind {
+        Relation::Transfer => {
+            let n = b"pipa-r/pasta/confidential-transfer-v1";
+            let expected = b"{\"schema\":\"confidential_transfer_v3\",\"hash\":\"poseidon_t3_r2_rf8_rp57_mds0\",\"merkle_leaf_domain\":\"cfleaf03\",\"merkle_node_domain\":\"cfnode03\",\"public_inputs\":[\"input_commitment_0\",\"input_commitment_1\",\"nullifier_0\",\"nullifier_1\",\"output_commitment_0\",\"output_commitment_1\",\"root\",\"asset_tag\",\"network_tag\"]}";
+            matches(&data, label, &n)
+                && (generic || matches(&backend, tag, &n))
+                && matches(&data, meta, &expected)
+        },
+        Relation::Full => {
+            let n = b"pipa-r/pasta/confidential-unshield-full-v1";
+            let expected = b"{\"schema\":\"confidential_unshield_full_v3\",\"hash\":\"poseidon_t3_r2_rf8_rp57_mds0\",\"merkle_leaf_domain\":\"cfleaf03\",\"merkle_node_domain\":\"cfnode03\",\"public_inputs\":[\"input_commitment_0\",\"input_commitment_1\",\"nullifier_0\",\"nullifier_1\",\"root\",\"public_amount\",\"asset_tag\",\"network_tag\"]}";
+            matches(&data, label, &n)
+                && (generic || matches(&backend, tag, &n))
+                && matches(&data, meta, &expected)
+        },
+        Relation::Change => {
+            let n = b"pipa-r/pasta/confidential-unshield-change-v1";
+            let expected = b"{\"schema\":\"confidential_unshield_change_v4\",\"hash\":\"poseidon_t3_r2_rf8_rp57_mds0\",\"merkle_leaf_domain\":\"cfleaf03\",\"merkle_node_domain\":\"cfnode03\",\"public_inputs\":[\"input_commitment_0\",\"input_commitment_1\",\"nullifier_0\",\"nullifier_1\",\"change_commitment_0\",\"root\",\"public_amount\",\"asset_tag\",\"network_tag\"]}";
+            matches(&data, label, &n)
+                && (generic || matches(&backend, tag, &n))
+                && matches(&data, meta, &expected)
+        },
+    }
+}
+
+fn inner(data: &[u8], carrier: Span, kind: Relation, proof_size: usize) -> Option<Projection> {
+    if carrier.end - carrier.start > 131072 {
+        return None;
+    }
+    let name = b"iroha_data_model::zk::NativePipaRProofV1";
+    let schema = sha256::schema_hash(&name);
+    let content = match compact_record::compact_frame(&data, carrier, &schema) {
+        Some(x) => x,
+        None => {
+            return None;
+        }
+    };
+    let mut fields = compact_record::reader(&data, content);
+    let cells = compact_record::field(&data, &mut fields);
+    let proof_field = compact_record::field(&data, &mut fields);
+    if !compact_record::done(&fields) {
+        return None;
+    }
+    let body = match blob(&data, proof_field) {
+        Some(v) => v,
+        None => {
+            return None;
+        }
+    };
+    if body.end == body.start || body.end - body.start != proof_size {
+        return None;
+    }
+    let mut sequence = compact_record::reader(&data, cells);
+    let n = compact_record::count(&data, &mut sequence);
+    if n != (if kind == Relation::Full { 8usize } else { 9usize }) {
+        return None;
+    }
+    let mut result_column = [0u8; 288];
+    let mut row: usize = 0;
+    while row < n
+        decreases n - row
+    {
+        let value = compact_record::field(&data, &mut sequence);
+        if !sequence.ok || value.end - value.start != 64 {
+            return None;
+        }
+        let mut bytes = [0u8; 32];
+        let mut i: usize = 0;
+        while i < 32
+            decreases 32 - i
+        {
+            let at = value.start + 2 * i;
+            if data[at] != 1 {
+                return None;
+            }
+            bytes[i] = data[at + 1];
+            result_column[row * 32 + i] = bytes[i];
+            i += 1;
+        }
+        let canonical = pasta_field::fp_from_repr(&bytes);
+        if canonical == None {
+            return None;
+        }
+        row += 1;
+    }
+    if !compact_record::done(&sequence) {
+        return None;
+    }
+    Some(Projection { relation: kind, rows: n, column: result_column, body: body })
+}
+
+pub fn open(
+    data: &[u8],
+    used: usize,
+    envelope_limit: usize,
+    carrier_limit: usize,
+    backend: &[u8],
+    backend_size: usize,
+    required: Relation,
+    vk_hash: &[u8; 32],
+    proof_size: usize,
+) -> Option<Projection> {
+    if used > envelope_limit || used > data.len() || backend_size > backend.len() {
+        return None;
+    }
+    let name = b"iroha_data_model::zk::OpenVerifyEnvelope";
+    let schema = sha256::schema_hash(&name);
+    let frame = match compact_record::compact_frame(&data, Span { start: 0, end: used }, &schema) {
+        Some(x) => x,
+        None => {
+            return None;
+        }
+    };
+    let mut fields = compact_record::reader(&data, frame);
+    let engine = compact_record::field(&data, &mut fields);
+    let label = compact_record::field(&data, &mut fields);
+    let key = compact_record::field(&data, &mut fields);
+    let meta = compact_record::field(&data, &mut fields);
+    let nested = compact_record::field(&data, &mut fields);
+    let aux = compact_record::field(&data, &mut fields);
+    if !compact_record::done(&fields) || compact_record::word(&data, engine, 4) != Some(0u64) {
+        return None;
+    }
+    let empty = [0u8; 32];
+    if vk_hash == empty
+        || !matches(&data, key, &vk_hash)
+        || !metadata(&data, label, meta, &backend, backend_size, required) {
+        return None;
+    }
+    let extra = match blob(&data, aux) {
+        Some(x) => x,
+        None => {
+            return None;
+        }
+    };
+    if extra.start != extra.end {
+        return None;
+    }
+    let native = match blob(&data, nested) {
+        Some(x) => x,
+        None => {
+            return None;
+        }
+    };
+    if native.end - native.start > carrier_limit {
+        return None;
+    }
+    inner(&data, native, required, proof_size)
+}
+
+#[test]
+fn key_hash_honors_both_prefix_lengths_and_the_domain() {
+    let backend = b"pipa-r/pasta/ignored";
+    let key = [97u8; 66];
+    let expected = [
+        182u8, 157, 7, 75, 88, 4, 105, 31, 49, 247, 54, 76, 91, 123, 126, 199,
+        207, 54, 65, 197, 78, 104, 118, 105, 168, 157, 12, 159, 135, 52, 201, 247,
+    ];
+    let exact = key_hash_prefix(&backend, 12, &key, 65);
+    let long_backend = key_hash_prefix(&backend, backend.len() + 1, &key, 65);
+    let long_key = key_hash_prefix(&backend, 12, &key, 67);
+    assert exact == Some(expected);
+    assert long_backend == None;
+    assert long_key == None;
+}
+
+#[test]
+fn incomplete_outer_envelope_refuses_without_a_projection() {
+    let bytes = [0u8; 8];
+    let key = [1u8; 32];
+    let backend = b"pipa-r/pasta";
+    let parsed = open(&bytes, 8, 8, 8, &backend, backend.len(), Relation::Transfer, &key, 64);
+    assert parsed == None;
+}
+
+// Each digest covers the complete canonical CompiledVerifyingKeyV1 wire. The Rust
+// differential validates these immutable public bytes against its compiled relation.
+fn compiled_key_digest(kind: Relation) -> [u8; 32] {
+    match kind {
+        Relation::Transfer => [
+            0x3c, 0xb7, 0x23, 0xff, 0x4c, 0xa0, 0x88, 0x20, 0x6c, 0xf6, 0x62, 0xc6, 0xff, 0x9e, 0xac, 0xa5,
+            0xba, 0x44, 0x3a, 0xb2, 0x48, 0xaa, 0xc3, 0xb1, 0x75, 0xee, 0x89, 0x8e, 0xd2, 0x63, 0x3a, 0xd9,
+        ],
+        Relation::Full => [
+            0xf2, 0xb6, 0x4f, 0x12, 0xa2, 0xf0, 0x71, 0xd7, 0xdd, 0x91, 0x79, 0xe3, 0x2a, 0xff, 0x17, 0x2d,
+            0x12, 0x90, 0x69, 0x46, 0x84, 0xc7, 0x65, 0x94, 0x8c, 0xf7, 0xa0, 0xa6, 0x4a, 0xe0, 0x4a, 0xff,
+        ],
+        Relation::Change => [
+            0x4d, 0xdf, 0x69, 0x53, 0x31, 0xea, 0x31, 0x24, 0x07, 0x60, 0x24, 0x70, 0xef, 0xe5, 0x7e, 0x31,
+            0x5a, 0x04, 0x21, 0x24, 0x36, 0x17, 0x57, 0xfc, 0xfc, 0xc0, 0x0e, 0x53, 0xbd, 0xe0, 0xb7, 0x06,
+        ],
+    }
+}
+
+pub fn admit(
+    data: &[u8],
+    used: usize,
+    envelope_limit: usize,
+    carrier_limit: usize,
+    proof_backend: &[u8],
+    proof_backend_size: usize,
+    key_backend: &[u8],
+    key_backend_size: usize,
+    key: &[u8],
+    key_size: usize,
+    required: Relation,
+) -> Option<BoundProjection> {
+    if key_size != 38182 || key_size > key.len() || used > 8388608
+        || used > data.len() || used > envelope_limit
+        || proof_backend_size != key_backend_size || proof_backend_size > proof_backend.len()
+        || key_backend_size > key_backend.len() || proof_backend_size > 64 {
+        return None;
+    }
+    let mut i: usize = 0;
+    while i < proof_backend_size
+        decreases proof_backend_size - i
+    {
+        if proof_backend[i] != key_backend[i] {
+            return None;
+        }
+        i += 1;
+    }
+    let mut digest = sha2::new();
+    hash_prefix(&mut digest, &key, key_size);
+    if sha2::finalize(&digest) != compiled_key_digest(required) {
+        return None;
+    }
+    let name = b"iroha_core_zk::native_pipa_r::CompiledVerifyingKeyV1";
+    let schema = sha256::schema_hash(&name);
+    let frame = match compact_record::compact_frame(&key, Span { start: 0, end: key_size }, &schema) {
+        Some(x) => x,
+        None => { return None; }
+    };
+    let mut fields = compact_record::reader(&key, frame);
+    let descriptor_field = compact_record::field(&key, &mut fields);
+    let vk_field = compact_record::field(&key, &mut fields);
+    if !compact_record::done(&fields) {
+        return None;
+    }
+    let descriptor = match blob(&key, descriptor_field) {
+        Some(x) => x,
+        None => { return None; }
+    };
+    let vk = match blob(&key, vk_field) {
+        Some(x) => x,
+        None => { return None; }
+    };
+    let binding = match key_hash_prefix(&key_backend, key_backend_size, &key, key_size) {
+        Some(x) => x,
+        None => { return None; }
+    };
+    // All three pinned Vesta k=13 descriptors require a 3776-byte proof.
+    let projection = match open(&data, used, envelope_limit, carrier_limit,
+        &proof_backend, proof_backend_size, required, &binding, 3776) {
+        Some(x) => x,
+        None => { return None; }
+    };
+    Some(BoundProjection { projection: projection, descriptor: descriptor, vk: vk })
+}
+
+#[test]
+fn admission_requires_a_complete_compiled_carrier() {
+    let key = [0u8; 64];
+    let backend = b"pipa-r/pasta";
+    let opened = admit(&key, 64, 64, 64, &backend, 12, &backend, 12, &key, 64, Relation::Full);
+    assert opened == None;
+}
