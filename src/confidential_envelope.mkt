@@ -84,10 +84,24 @@ fn blob(data: &[u8], range: Span) -> Option<Span> {
     }
     Some(Span { start: n.next, end: range.end })
 }
+pub fn relation_for(data: &[u8], name: Span) -> Option<Relation> {
+    let kaigiauthorization = b"pipa-r/pasta/kaigi-authorization-v1";
+    if matches(&data, name, &kaigiauthorization) { return Some(Relation::KaigiAuthorization); }
+    let kaigiusage = b"pipa-r/pasta/kaigi-usage-v1";
+    if matches(&data, name, &kaigiusage) { return Some(Relation::KaigiUsage); }
+    let transfer = b"pipa-r/pasta/confidential-transfer-v1";
+    if matches(&data, name, &transfer) { return Some(Relation::Transfer); }
+    let full = b"pipa-r/pasta/confidential-unshield-full-v1";
+    if matches(&data, name, &full) { return Some(Relation::Full); }
+    let change = b"pipa-r/pasta/confidential-unshield-change-v1";
+    if matches(&data, name, &change) { return Some(Relation::Change); }
+    None
+}
+
 fn metadata(
     data: &[u8],
     name: Span,
-    schema: Span,
+    meta: Span,
     backend: &[u8],
     backend_size: usize,
     kind: Relation,
@@ -103,53 +117,35 @@ fn metadata(
     }
     let tag = Span { start: 0, end: backend_size };
     let family = b"pipa-r/pasta";
-    let generic = matches(&backend, tag, &family);
-    let meta = match blob(&data, schema) {
-        Some(x) => x,
-        None => {
-            return false;
-        }
-    };
+    if relation_for(&data, label) != Some(kind)
+        || (!matches(&backend, tag, &family) && relation_for(&backend, tag) != Some(kind)) {
+        return false;
+    }
     match kind {
         Relation::KaigiAuthorization => {
-            let n = b"pipa-r/pasta/kaigi-authorization-v1";
             let expected = b"kaigi-authorization-v1";
-            matches(&data, label, &n)
-                && (generic || matches(&backend, tag, &n))
-                && matches(&data, meta, &expected)
+            matches(&data, meta, &expected)
         },
         Relation::KaigiUsage => {
-            let n = b"pipa-r/pasta/kaigi-usage-v1";
             let expected = b"kaigi-usage-v1";
-            matches(&data, label, &n)
-                && (generic || matches(&backend, tag, &n))
-                && matches(&data, meta, &expected)
+            matches(&data, meta, &expected)
         },
         Relation::Transfer => {
-            let n = b"pipa-r/pasta/confidential-transfer-v1";
             let expected = b"{\"schema\":\"confidential_transfer_v3\",\"hash\":\"poseidon_t3_r2_rf8_rp57_mds0\",\"merkle_leaf_domain\":\"cfleaf03\",\"merkle_node_domain\":\"cfnode03\",\"public_inputs\":[\"input_commitment_0\",\"input_commitment_1\",\"nullifier_0\",\"nullifier_1\",\"output_commitment_0\",\"output_commitment_1\",\"root\",\"asset_tag\",\"network_tag\"]}";
-            matches(&data, label, &n)
-                && (generic || matches(&backend, tag, &n))
-                && matches(&data, meta, &expected)
+            matches(&data, meta, &expected)
         },
         Relation::Full => {
-            let n = b"pipa-r/pasta/confidential-unshield-full-v1";
             let expected = b"{\"schema\":\"confidential_unshield_full_v3\",\"hash\":\"poseidon_t3_r2_rf8_rp57_mds0\",\"merkle_leaf_domain\":\"cfleaf03\",\"merkle_node_domain\":\"cfnode03\",\"public_inputs\":[\"input_commitment_0\",\"input_commitment_1\",\"nullifier_0\",\"nullifier_1\",\"root\",\"public_amount\",\"asset_tag\",\"network_tag\"]}";
-            matches(&data, label, &n)
-                && (generic || matches(&backend, tag, &n))
-                && matches(&data, meta, &expected)
+            matches(&data, meta, &expected)
         },
         Relation::Change => {
-            let n = b"pipa-r/pasta/confidential-unshield-change-v1";
             let expected = b"{\"schema\":\"confidential_unshield_change_v4\",\"hash\":\"poseidon_t3_r2_rf8_rp57_mds0\",\"merkle_leaf_domain\":\"cfleaf03\",\"merkle_node_domain\":\"cfnode03\",\"public_inputs\":[\"input_commitment_0\",\"input_commitment_1\",\"nullifier_0\",\"nullifier_1\",\"change_commitment_0\",\"root\",\"public_amount\",\"asset_tag\",\"network_tag\"]}";
-            matches(&data, label, &n)
-                && (generic || matches(&backend, tag, &n))
-                && matches(&data, meta, &expected)
+            matches(&data, meta, &expected)
         },
     }
 }
 
-fn inner(data: &[u8], carrier: Span, kind: Relation, proof_size: usize) -> Option<Projection> {
+fn inner(data: &[u8], carrier: Span, public_schema: Span, kind: Relation, proof_size: usize) -> Option<Projection> {
     if carrier.end - carrier.start > 131072 {
         return None;
     }
@@ -219,7 +215,7 @@ fn inner(data: &[u8], carrier: Span, kind: Relation, proof_size: usize) -> Optio
     if !compact_record::done(&sequence) {
         return None;
     }
-    Some(Projection { relation: kind, rows: n, column: result_column, body: body })
+    Some(Projection { relation: kind, rows: n, column: result_column, body: body, public_schema: public_schema })
 }
 
 pub fn open(
@@ -254,10 +250,13 @@ pub fn open(
     if !compact_record::done(&fields) || compact_record::word(&data, engine, 4) != Some(0u64) {
         return None;
     }
+    let public_schema = match blob(&data, meta) {
+        Some(v) => v, None => { return None; }
+    };
     let empty = [0u8; 32];
     if vk_hash == empty
         || !matches(&data, key, &vk_hash)
-        || !metadata(&data, label, meta, &backend, backend_size, required) {
+        || !metadata(&data, label, public_schema, &backend, backend_size, required) {
         return None;
     }
     let extra = match blob(&data, aux) {
@@ -278,7 +277,7 @@ pub fn open(
     if native.end - native.start > carrier_limit {
         return None;
     }
-    inner(&data, native, required, proof_size)
+    inner(&data, native, public_schema, required, proof_size)
 }
 
 #[test]
@@ -418,4 +417,15 @@ fn admission_requires_a_complete_compiled_carrier() {
     let backend = b"pipa-r/pasta";
     let opened = admit(&key, 64, 64, 64, &backend, 12, &backend, 12, &key, 64, Relation::Full);
     assert opened == None;
+}
+
+#[test]
+fn registry_circuits_require_exact_identifiers() {
+    let circuit = b".pipa-r/pasta/kaigi-usage-v1 ";
+    let checked0 = relation_for(&circuit, Span { start: 1, end: circuit.len() - 1 });
+    assert checked0 == Some(Relation::KaigiUsage);
+    let checked1 = relation_for(&circuit, Span { start: 1, end: circuit.len() });
+    assert checked1 == None;
+    let checked2 = relation_for(&circuit, Span { start: 1, end: circuit.len() + 1 });
+    assert checked2 == None;
 }

@@ -18,3 +18,12 @@ pub fn verify(
     key_backend: &[u8], key_backend_size: usize, key: &[u8], key_size: usize,
     required: Relation, statement: &[u8], statement_size: usize, parameters: &[u8],
 ) -> Decision;
+
+/// Execute the generic VerifyProof relation using the envelope's own public column. The
+/// caller supplies the circuit, schema, labels and key authenticated by predecessor State.
+/// Only Proof is a cryptographic refusal eligible for a Rejected record.
+pub fn verify_registered(
+    data: &[u8], used: usize, envelope_limit: usize, carrier_limit: usize,
+    proof_backend: &[u8], proof_backend_size: usize, key_backend: &[u8], key_backend_size: usize,
+    key: &[u8], key_size: usize, required: Relation, schema_hash: [u8; 32], parameters: &[u8],
+) -> Decision;

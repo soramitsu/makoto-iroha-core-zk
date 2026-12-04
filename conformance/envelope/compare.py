@@ -17,7 +17,7 @@ def rust_command(library):
     command = ["rustc", "--edition=2024", "-L", f"dependency={deps}",
                "--extern", f"iroha_core_zk={library}"]
     for _, crate, _, stamp in record["deps"]:
-        if crate in ("norito", "iroha_data_model"):
+        if crate in ("norito", "iroha_crypto", "iroha_data_model"):
             expected = stamp.to_bytes(8, "little").hex()
             match = next(path.parent.name for path in fingerprints.glob(f"*/lib-{crate}")
                          if path.read_text().strip() == expected

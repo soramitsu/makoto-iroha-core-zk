@@ -17,6 +17,8 @@ pub struct Projection {
     pub rows: usize,
     pub column: [u8; 800],
     pub body: Span,
+    /// Original schema bytes covered by the envelope commitment.
+    pub public_schema: Span,
 }
 
 /// Compute the Rust verifier-key hash for an exact registry label and complete canonical key carrier.
@@ -64,3 +66,6 @@ pub fn admit(
     key_size: usize,
     required: Relation,
 ) -> Option<BoundProjection>;
+
+/// Match the exact stock circuit identifier from a native PIPA-R registry record.
+pub fn relation_for(data: &[u8], name: Span) -> Option<Relation>;

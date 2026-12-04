@@ -25,7 +25,13 @@ pub fn verify(
         if statement[i] != projected.column[i] { return Decision::Statement; }
         i += 1;
     }
-    let code = match required {
+    decide(&data, &key, &parameters, bound)
+}
+
+fn decide(data: &[u8], key: &[u8], parameters: &[u8], bound: confidential_envelope::BoundProjection) -> Decision {
+    let projected = bound.projection;
+    let size = projected.rows * 32;
+    let code = match projected.relation {
         Relation::Transfer => 0u8,
         Relation::Full => 1u8,
         Relation::Change => 2u8,
@@ -33,7 +39,7 @@ pub fn verify(
         Relation::KaigiUsage => 4u8,
     };
     let outcome = pipa_confidential::verify(
-        code, &key, bound.descriptor, bound.vk, &statement, payload::Span { start: 0, end: size },
+        code, &key, bound.descriptor, bound.vk, &projected.column, payload::Span { start: 0, end: size },
         &data, projected.body, &parameters,
     );
     match outcome {
@@ -54,5 +60,31 @@ fn absent_key_and_envelope_refuse() {
     let backend = b"pipa-r/pasta";
     let checked = verify(&empty, 0, 0, 0, &backend, 12, &backend, 12, &empty, 0,
         Relation::Transfer, &empty, 0, &empty);
+    assert checked == Decision::Envelope;
+}
+
+pub fn verify_registered(
+    data: &[u8], used: usize, envelope_limit: usize, carrier_limit: usize,
+    proof_backend: &[u8], proof_backend_size: usize, key_backend: &[u8], key_backend_size: usize,
+    key: &[u8], key_size: usize, required: Relation, schema_hash: [u8; 32], parameters: &[u8],
+) -> Decision {
+    let bound = match confidential_envelope::admit(
+        &data, used, envelope_limit, carrier_limit, &proof_backend, proof_backend_size,
+        &key_backend, key_backend_size, &key, key_size, required,
+    ) {
+        Some(x) => x, None => { return Decision::Envelope; }
+    };
+    let schema = bound.projection.public_schema;
+    if iroha_hash::hash_range(&data, schema.start, schema.end - schema.start) != Some(schema_hash) {
+        return Decision::Envelope;
+    }
+    decide(&data, &key, &parameters, bound)
+}
+
+#[test]
+fn registered_verification_refuses_missing_material() {
+    let empty = [0u8; 0];
+    let checked = verify_registered(&empty, 0, 0, 0, &empty, 0, &empty, 0, &empty, 0,
+        Relation::Transfer, [0u8; 32], &empty);
     assert checked == Decision::Envelope;
 }

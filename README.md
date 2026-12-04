@@ -21,3 +21,5 @@ The envelope suite matched 310 Rust cases, including 50 structurally accepted en
 `confidential_statement` constructs the ledger-order public column for retained transfer, full-unshield and change-unshield proofs. It derives asset and genesis-bound network tags, encodes absent input/output slots and preserves the complete 128-bit amount. The source comparison includes the original three stock columns and 150 additional Rust cases. [Statement interface and conformance](conformance/statement/README.md)
 
 Licensed under Apache-2.0.
+
+For generic `VerifyProof`, select the circuit with `confidential_envelope::relation_for` using the exact registered circuit ID. Pass the authenticated key and public-schema commitment to `confidential_verify::verify_registered`. It checks the marked schema digest and verifies the original public column embedded in the proof envelope. The caller authenticates the predecessor registry and successor receipt. The [registered-key comparison](conformance/registered/compare.py) exercises all five Rust relations, cryptographic refusals and incorrect registry metadata.

@@ -1,0 +1,52 @@
+use confidential_envelope::Relation;
+use confidential_verify::Decision;
+
+fn load(index: usize, out: &mut [u8]) -> Option<usize> uses io {
+    let mut path = [0u8; 1024];
+    let n = os_arg(index, &mut path);
+    if n <= 0 { return None; }
+    let fd = os_open(&path, n as usize, 0);
+    if fd < 0 { return None; }
+    let mut used: usize = 0;
+    let mut clean = true;
+    while used < out.len() && clean decreases out.len() - used {
+        let space = out.len() - used;
+        let amount = os_read(fd, &mut out, used, space);
+        if amount < 0 { let closed = os_close(fd); return None; }
+        if amount == 0 { clean = false; } else { used += amount as usize; }
+    }
+    let mut tail = [0u8; 1];
+    let extra = os_read(fd, &mut tail, 0, 1);
+    let closed = os_close(fd);
+    if extra == 0 && closed == 0 { Some(used) } else { None }
+}
+
+fn run(kind: Relation, parameters: &mut [u8]) -> u8 uses io {
+    let mut wire = [0u8; 32768];
+    let mut key = [0u8; 40000];
+    let mut schema = [0u8; 32];
+    let s = load(2, &mut schema);
+    let w = load(3, &mut wire);
+    let k = load(4, &mut key);
+    let p = load(5, &mut parameters);
+    if s != Some(32usize) || p != Some(parameters.len()) { return 1; }
+    let n = match w { Some(v) => v, None => { return 1; } };
+    let m = match k { Some(v) => v, None => { return 1; } };
+    let label = b"pipa-r/pasta";
+    let checked = confidential_verify::verify_registered(&wire, n, n, 131072, &label, label.len(),
+        &label, label.len(), &key, m, kind, schema, &parameters);
+    match checked { Decision::Verified => 0, Decision::Proof => 2, Decision::Envelope => 3, _ => 1 }
+}
+
+fn main() -> u8 uses io {
+    let mut name = [0u8; 100];
+    let n = os_arg(1, &mut name);
+    if n < 1 { return 1; }
+    let kind = match confidential_envelope::relation_for(&name, payload::Span { start: 0, end: n as usize }) {
+        Some(x) => x, None => { return 3; }
+    };
+    if kind == Relation::KaigiAuthorization || kind == Relation::KaigiUsage {
+        let checked = run(kind, &mut scratch_bytes(262212)); return checked;
+    }
+    let checked = run(kind, &mut scratch_bytes(524356)); checked
+}
