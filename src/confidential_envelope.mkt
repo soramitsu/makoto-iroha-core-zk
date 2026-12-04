@@ -111,6 +111,20 @@ fn metadata(
         }
     };
     match kind {
+        Relation::KaigiAuthorization => {
+            let n = b"pipa-r/pasta/kaigi-authorization-v1";
+            let expected = b"kaigi-authorization-v1";
+            matches(&data, label, &n)
+                && (generic || matches(&backend, tag, &n))
+                && matches(&data, meta, &expected)
+        },
+        Relation::KaigiUsage => {
+            let n = b"pipa-r/pasta/kaigi-usage-v1";
+            let expected = b"kaigi-usage-v1";
+            matches(&data, label, &n)
+                && (generic || matches(&backend, tag, &n))
+                && matches(&data, meta, &expected)
+        },
         Relation::Transfer => {
             let n = b"pipa-r/pasta/confidential-transfer-v1";
             let expected = b"{\"schema\":\"confidential_transfer_v3\",\"hash\":\"poseidon_t3_r2_rf8_rp57_mds0\",\"merkle_leaf_domain\":\"cfleaf03\",\"merkle_node_domain\":\"cfnode03\",\"public_inputs\":[\"input_commitment_0\",\"input_commitment_1\",\"nullifier_0\",\"nullifier_1\",\"output_commitment_0\",\"output_commitment_1\",\"root\",\"asset_tag\",\"network_tag\"]}";
@@ -164,10 +178,17 @@ fn inner(data: &[u8], carrier: Span, kind: Relation, proof_size: usize) -> Optio
     }
     let mut sequence = compact_record::reader(&data, cells);
     let n = compact_record::count(&data, &mut sequence);
-    if n != (if kind == Relation::Full { 8usize } else { 9usize }) {
+    let required_rows = match kind {
+        Relation::KaigiAuthorization => 25usize,
+        Relation::KaigiUsage => 21usize,
+        Relation::Transfer => 9usize,
+        Relation::Full => 8usize,
+        Relation::Change => 9usize,
+    };
+    if n != required_rows {
         return None;
     }
-    let mut result_column = [0u8; 288];
+    let mut result_column = [0u8; 800];
     let mut row: usize = 0;
     while row < n
         decreases n - row
@@ -289,6 +310,14 @@ fn incomplete_outer_envelope_refuses_without_a_projection() {
 // differential validates these immutable public bytes against its compiled relation.
 fn compiled_key_digest(kind: Relation) -> [u8; 32] {
     match kind {
+        Relation::KaigiAuthorization => [
+            0x67, 0xa7, 0x38, 0xed, 0x21, 0x81, 0xb0, 0xe1, 0x15, 0x56, 0x26, 0x48, 0xf4, 0xcb, 0x87, 0x9e,
+            0xf9, 0x3e, 0x8c, 0x83, 0xd5, 0xd2, 0xb9, 0x91, 0xab, 0xad, 0xd4, 0xe1, 0x6f, 0xd8, 0x5d, 0xab,
+        ],
+        Relation::KaigiUsage => [
+            0xeb, 0x72, 0xe6, 0x5a, 0xfd, 0x0b, 0x73, 0xd4, 0x6a, 0xee, 0xf9, 0xe7, 0x40, 0x6e, 0xec, 0x2e,
+            0x8d, 0x2a, 0x83, 0x81, 0x84, 0xbe, 0x07, 0xaa, 0x2b, 0xd1, 0x5f, 0x05, 0xda, 0x7b, 0xb9, 0x26,
+        ],
         Relation::Transfer => [
             0x3c, 0xb7, 0x23, 0xff, 0x4c, 0xa0, 0x88, 0x20, 0x6c, 0xf6, 0x62, 0xc6, 0xff, 0x9e, 0xac, 0xa5,
             0xba, 0x44, 0x3a, 0xb2, 0x48, 0xaa, 0xc3, 0xb1, 0x75, 0xee, 0x89, 0x8e, 0xd2, 0x63, 0x3a, 0xd9,
@@ -317,7 +346,14 @@ pub fn admit(
     key_size: usize,
     required: Relation,
 ) -> Option<BoundProjection> {
-    if key_size != 38182 || key_size > key.len() || used > 8388608
+    let compiled_size = match required {
+        Relation::KaigiAuthorization => 11206usize,
+        Relation::KaigiUsage => 8364usize,
+        Relation::Transfer => 38182usize,
+        Relation::Full => 38182usize,
+        Relation::Change => 38182usize,
+    };
+    if key_size != compiled_size || key_size > key.len() || used > 8388608
         || used > data.len() || used > envelope_limit
         || proof_backend_size != key_backend_size || proof_backend_size > proof_backend.len()
         || key_backend_size > key_backend.len() || proof_backend_size > 64 {
@@ -361,9 +397,15 @@ pub fn admit(
         Some(x) => x,
         None => { return None; }
     };
-    // All three pinned Vesta k=13 descriptors require a 3776-byte proof.
+    let proof_size = match required {
+        Relation::KaigiAuthorization => 3456usize,
+        Relation::KaigiUsage => 3424usize,
+        Relation::Transfer => 3776usize,
+        Relation::Full => 3776usize,
+        Relation::Change => 3776usize,
+    };
     let projection = match open(&data, used, envelope_limit, carrier_limit,
-        &proof_backend, proof_backend_size, required, &binding, 3776) {
+        &proof_backend, proof_backend_size, required, &binding, proof_size) {
         Some(x) => x,
         None => { return None; }
     };

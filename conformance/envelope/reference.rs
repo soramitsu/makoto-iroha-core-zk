@@ -89,7 +89,7 @@ impl Case<'_> {
         }
         out.write_all(&[self.key_backend.len() as u8])?;
         out.write_all(self.key_backend.as_bytes())?;
-        let bound = self.key.len() == 38182
+        let bound = self.key.len() > 64
             && self.key_backend == self.backend
             && accepted.is_some()
             && validate_key(
@@ -117,9 +117,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         CONFIDENTIAL_TRANSFER_V2_CIRCUIT_ID,
         CONFIDENTIAL_UNSHIELD_V2_CIRCUIT_ID,
         CONFIDENTIAL_UNSHIELD_V3_CIRCUIT_ID,
+        "pipa-r/pasta/kaigi-authorization-v1",
+        "pipa-r/pasta/kaigi-usage-v1",
     ];
     for (code, id) in ids.into_iter().enumerate() {
-        let rows = if code == 1 { 8 } else { 9 };
+        let rows = relation(BACKEND, id).unwrap().instance_rows();
         let kind = relation(BACKEND, id).unwrap();
         for backend in [BACKEND, id] {
             let key = b"sample structural key";
@@ -154,7 +156,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     3 => e.public_inputs[0] ^= 1,
                     4 => e.public_inputs.clear(),
                     5 => {
-                        selected = (code + 1) % 3;
+                        selected = (code + 1) % ids.len();
                         chosen = ids[selected];
                     }
                     6 => name = "pipa-r/pasta/unknown",
@@ -223,7 +225,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let folder = std::path::PathBuf::from(folder);
         for (code, (circuit, file)) in ids
             .into_iter()
-            .zip(["transfer", "full", "change"])
+            .zip(["transfer", "full", "change", "authorization", "usage"])
             .enumerate()
         {
             let key = std::fs::read(folder.join(format!("{file}.carrier")))?;
@@ -235,7 +237,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let inner = norito::decode_canonical::<NativePipaRProofV1>(&outer.proof_bytes)?;
             assert_eq!(inner.proof, expected);
             assert_eq!(inner.public_inputs.concat(), inputs);
-            let rows = if code == 1 { 8 } else { 9 };
+            let rows = relation(BACKEND, circuit).unwrap().instance_rows();
             let authentic = ProofBox::new(BACKEND.into(), wire);
             let registered = VerifyingKeyBox::new(BACKEND.into(), key.clone());
             assert!(iroha_core_zk::verify_backend(
@@ -250,13 +252,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let mut key_label = BACKEND;
                 match variation {
                     0 => {}
-                    1 => registry[38181] ^= 1,
+                    1 => *registry.last_mut().unwrap() ^= 1,
                     2 => {
-                        registry[38181] ^= 1;
+                        *registry.last_mut().unwrap() ^= 1;
                         envelope.vk_hash = hash_vk_bytes(BACKEND, &registry);
                     }
                     3 => {
-                        let other = ["transfer", "full", "change"][(code + 1) % 3];
+                        let other = ["transfer", "full", "change", "authorization", "usage"]
+                            [(code + 1) % ids.len()];
                         registry = std::fs::read(folder.join(format!("{other}.carrier")))?;
                         envelope.vk_hash = hash_vk_bytes(BACKEND, &registry);
                     }

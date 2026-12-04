@@ -29,6 +29,8 @@ pub fn verify(
         Relation::Transfer => 0u8,
         Relation::Full => 1u8,
         Relation::Change => 2u8,
+        Relation::KaigiAuthorization => 3u8,
+        Relation::KaigiUsage => 4u8,
     };
     let outcome = pipa_confidential::verify(
         code, &key, bound.descriptor, bound.vk, &statement, payload::Span { start: 0, end: size },

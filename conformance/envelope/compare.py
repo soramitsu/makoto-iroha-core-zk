@@ -31,7 +31,7 @@ def main():
     parser.add_argument("--kamotsu", type=Path, required=True)
     parser.add_argument("--iroha-core-zk-rlib", type=Path, required=True)
     parser.add_argument("--stock-dir", type=Path, default=HERE / "fixtures",
-                        help="public transfer, full and change carriers, envelopes, proofs and inputs")
+                        help="public carriers, envelopes, proofs and inputs for the five stock relations")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
         reference = Path(temp) / "reference"
@@ -40,13 +40,13 @@ def main():
         vectors = subprocess.check_output([reference, args.stock_dir.resolve(strict=True)])
     subprocess.run([args.kamotsu.resolve(strict=True), "--package", HERE, "build"], check=True)
     native = subprocess.run([HERE / "target/debug/envelope_vectors"], input=vectors, capture_output=True)
-    if native.returncode or native.stdout.splitlines() != [b"186", b"30", b"9"]:
+    if native.returncode or native.stdout.splitlines() != [b"310", b"50", b"15"]:
         raise ValueError((native.returncode, native.stdout.decode(), native.stderr.decode()[-400:]))
-    print("Matched 186 Rust projections including 30 structurally accepted envelopes and nine "
-          "registered-key admissions. All three original proofs, public columns, descriptors "
+    print("Matched 310 Rust projections including 50 structurally accepted envelopes and fifteen "
+          "registered-key admissions. All five original proofs, public columns, descriptors "
           "and verification keys matched byte for byte.")
-    print("Stock cryptographic verification accepted the three original proofs and rejected all "
-          "three altered proof bodies that retained valid envelope structure.")
+    print("Stock cryptographic verification accepted the five original proofs and rejected all "
+          "five altered proof bodies that retained valid envelope structure.")
 
 
 if __name__ == "__main__":

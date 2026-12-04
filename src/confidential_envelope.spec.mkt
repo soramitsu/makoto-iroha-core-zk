@@ -1,10 +1,12 @@
 use payload::Span;
 
-/// Native confidential relations with distinct executable material and public schemas.
+/// Native PIPA-R relations with distinct executable material and public schemas.
 pub enum Relation {
     Transfer,
     Full,
     Change,
+    KaigiAuthorization,
+    KaigiUsage,
 }
 
 /// Structurally admitted original proof bytes and the canonical Vesta public column.
@@ -13,7 +15,7 @@ pub enum Relation {
 pub struct Projection {
     pub relation: Relation,
     pub rows: usize,
-    pub column: [u8; 288],
+    pub column: [u8; 800],
     pub body: Span,
 }
 

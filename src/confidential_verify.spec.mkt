@@ -1,6 +1,6 @@
 use confidential_envelope::Relation;
 
-/// Decisions for V3 transfer and full or change unshield proofs.
+/// Decisions for the five built-in native PIPA-R relations.
 pub enum Decision {
     Verified,
     Envelope,
@@ -11,7 +11,7 @@ pub enum Decision {
 
 /// Check an original proof against the registered relation and an independently
 /// derived ledger column. The proof and key labels come from the separate
-/// ProofBox and VerifyingKeyBox. Supply the complete immutable Vesta k=13 setup.
+/// ProofBox and VerifyingKeyBox. Supply the complete immutable Vesta setup of the selected relation.
 pub fn verify(
     data: &[u8], used: usize, envelope_limit: usize, carrier_limit: usize,
     proof_backend: &[u8], proof_backend_size: usize,
